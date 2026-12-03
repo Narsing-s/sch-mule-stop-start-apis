@@ -466,7 +466,14 @@ def main() -> int:
         skipped.extend(resolved_skipped)
         if not applications:
             raise RuntimeError("No configured APIs are currently deployed in their accessible Anypoint environments.")
-        production_targets = [app for app in applications if app.environment.strip().lower() in {"prod", "production"}]
+        production_targets = [
+            app for app in applications
+            if app.environment.strip().lower() in {"prod", "production"}
+            or app.environment.strip().lower().startswith("production ")
+            or app.environment.strip().lower().startswith("prod ")
+            or app.environment.strip().lower().startswith("prod-")
+            or app.environment.strip().lower().startswith("prod_")
+        ]
         execution_environment = os.getenv("MULE_EXECUTION_ENVIRONMENT", "sandbox").strip().lower()
         approval_enforced = os.getenv("PRODUCTION_APPROVAL_ENFORCED", "false").strip().lower() == "true"
         if production_targets and execution_environment != "production":
