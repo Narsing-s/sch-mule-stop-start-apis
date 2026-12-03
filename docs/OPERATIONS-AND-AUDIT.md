@@ -9,8 +9,8 @@ characters in critical configuration are rejected before applications are touche
 
 ## Execution audit
 
-After the existing \`mule-execution-analytics.json\` is produced, the workflow
-creates \`scheduler-audit.json\` with repository, run ID and URL, GitHub actor,
+After the existing `mule-execution-analytics.json` is produced, the workflow
+creates `scheduler-audit.json` with repository, run ID and URL, GitHub actor,
 commit and ref, selected execution environment, action, Business Group,
 execution counts, duration, and per-API result/state/duration.
 
