@@ -1,6 +1,6 @@
 name: MuleSoft API Auto Start Stop
 
-run-name: "MuleSoft auto API Start / Stop Control #${{ github.run_number }} — ${{ inputs.environment || github.event.client_payload.environment || 'sandbox' }} — ${{ inputs.action || github.event.client_payload.action || 'schedule' }}"
+run-name: "MuleSoft auto API Start / Stop Control #${{ github.run_number }} — ${{ inputs.execution_environment || github.event.client_payload.execution_environment || 'sandbox' }} — ${{ inputs.action || github.event.client_payload.action || 'schedule' }}"
 
 on:
   push:
@@ -142,6 +142,7 @@ jobs:
                      f"  enabled: {os.environ['START_ENABLED']}\n"
                      f"  time: \"{os.environ['START_TIME']}\"\n")
           Path("config/schedules.yml").write_text(content, encoding="utf-8")
+          PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add config/schedules.yml
@@ -152,6 +153,15 @@ jobs:
             git push origin "HEAD:${GITHUB_REF_NAME}"
             echo "::notice::Schedule saved to config/schedules.yml."
           fi
+
+      - name: Validate scheduler code and configuration before waiting
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/mule_control.py scripts/schedule_wait.py scripts/send_scheduler_email.py scripts/scheduler_safety.py scripts/ops_guard.py
+          python3 -m unittest discover -s tests -v
+          python3 scripts/ops_guard.py --mode preflight --inventory config/all/apis.txt --schedule config/schedules.yml
+          echo "::notice::Scheduler controllers and safety tests passed."
 
       - name: Resolve next configured IST action and wait
         id: schedule
@@ -186,6 +196,7 @@ jobs:
           fi
 
       - name: Validate credentials and configuration
+        if: ${{ steps.schedule.outputs.handoff != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -199,22 +210,15 @@ jobs:
           test -f config/all/apis.txt || { echo "::error::Missing config/all/apis.txt"; exit 1; }
 
       - name: Install Anypoint CLI v4
+        if: ${{ steps.schedule.outputs.handoff != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           npm install --global anypoint-cli-v4-public
           anypoint-cli-v4 --version
 
-      - name: Validate scheduler controller before touching Mule applications
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m py_compile scripts/mule_control.py scripts/schedule_wait.py scripts/send_scheduler_email.py scripts/scheduler_safety.py scripts/ops_guard.py
-          python3 -m unittest discover -s tests -v
-          python3 scripts/ops_guard.py --mode preflight --inventory config/all/apis.txt --schedule config/schedules.yml
-          echo "::notice::Scheduler controllers and safety tests passed."
-
       - name: Verify Connected App authentication
+        if: ${{ steps.schedule.outputs.handoff != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -237,6 +241,7 @@ jobs:
           echo "::endgroup::"
 
       - name: Set selected Business Group
+        if: ${{ steps.schedule.outputs.handoff != 'true' }}
         shell: bash
         env:
           SELECTED_BUSINESS_GROUP: ${{ steps.schedule.outputs.business_group || inputs.business_group || github.event.client_payload.business_group || '' }}
