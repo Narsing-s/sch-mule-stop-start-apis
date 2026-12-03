@@ -184,7 +184,7 @@ jobs:
             exit 1
           fi
           for name in ANYPOINT_CLIENT_ID ANYPOINT_CLIENT_SECRET ANYPOINT_ORG; do
-            if [[ -z "${!name:-}" ]]; then echo "::error::Missing $name in GitHub Environment 'sandbox'."; exit 1; fi
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing $name in GitHub Environment '$MULE_EXECUTION_ENVIRONMENT'."; exit 1; fi
           done
           test -f config/all/apis.txt || { echo "::error::Missing config/all/apis.txt"; exit 1; }
 
