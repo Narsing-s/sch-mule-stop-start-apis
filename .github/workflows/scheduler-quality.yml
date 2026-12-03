@@ -27,7 +27,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: false
       - name: Compile scheduler modules
         run: |
           python -m py_compile scripts/mule_control.py scripts/schedule_wait.py scripts/send_scheduler_email.py scripts/scheduler_safety.py scripts/ops_guard.py
