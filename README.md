@@ -525,3 +525,18 @@ Before Production use:
 ## 📄 License
 
 MIT
+
+
+## Enterprise safety and observability
+
+The scheduler now includes preflight validation, protected Production execution,
+optional HTTPS application health checks, schedule-based runtime optimization
+estimates, bounded state-polling backoff, and per-run audit evidence.
+
+- [Production approval setup](docs/PRODUCTION-OPERATIONS.md)
+- [Operations, audit and runtime estimates](docs/OPERATIONS-AND-AUDIT.md)
+- Optional health endpoints: `config/health-checks.txt`
+
+Health checks are opt-in and only run for explicitly configured endpoints.
+Runtime savings are expressed as estimated API-hours avoided, not invented
+billing amounts.
