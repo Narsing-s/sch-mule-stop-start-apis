@@ -12,9 +12,13 @@ TIME_PATTERN = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 def parse_schedule(text: str) -> dict[str, Any]:
     timezone_match = re.search(r'^\s*timezone:\s*["\']?([^\r\n"\']+)["\']?\s*$', text, re.MULTILINE)
-    bg_match = re.search(r'^\s*business_group:\s*["\']?([^\r\n"\']+)["\']?\s*$', text, re.MULTILINE)
+    bg_match = re.search(r"^\\s*business_group:\\s*(.*?)\\s*$", text, re.MULTILINE)
     timezone = timezone_match.group(1).strip() if timezone_match else "Asia/Kolkata"
-    business_group = bg_match.group(1).strip() if bg_match else ""
+    raw_business_group = bg_match.group(1).strip() if bg_match else ""
+    try:
+        business_group = json.loads(raw_business_group) if raw_business_group.startswith('"') else raw_business_group.strip("'\\\"")
+    except json.JSONDecodeError as exc:
+        raise ValueError("business_group must be a valid YAML/JSON string.") from exc
     if timezone != "Asia/Kolkata":
         raise ValueError(f"Only Asia/Kolkata is supported; found {timezone!r}.")
     if not business_group or any(ord(ch) < 32 for ch in business_group):
@@ -101,6 +105,28 @@ def build_audit_record(analytics: dict[str, Any], metadata: dict[str, str]) -> d
             for row in analytics.get("results", [])
         ],
     }
+
+
+def render_schedule(business_group: str, stop_time: str, stop_enabled: str, start_time: str, start_enabled: str) -> str:
+    if not business_group.strip() or any(ord(ch) < 32 for ch in business_group):
+        raise ValueError("Business Group must be non-empty and contain no control characters.")
+    for label, value in (("STOP_TIME", stop_time), ("START_TIME", start_time)):
+        if not TIME_PATTERN.fullmatch(value):
+            raise ValueError(f"{label} must be a valid HH:MM time.")
+    for label, value in (("STOP_ENABLED", stop_enabled), ("START_ENABLED", start_enabled)):
+        if value not in {"true", "false"}:
+            raise ValueError(f"{label} must be true or false.")
+    return (
+        "# Managed by MuleSoft Scheduler UI.\\n"
+        "timezone: Asia/Kolkata\\n"
+        f"business_group: {json.dumps(business_group)}\\n\\n"
+        "stop:\\n"
+        f"  enabled: {stop_enabled}\\n"
+        f"  time: \\"{stop_time}\\"\\n\\n"
+        "start:\\n"
+        f"  enabled: {start_enabled}\\n"
+        f"  time: \\"{start_time}\\"\\n"
+    )
 
 def write_audit_record(analytics_path, output_path, metadata):
     analytics = json.loads(analytics_path.read_text(encoding="utf-8"))
