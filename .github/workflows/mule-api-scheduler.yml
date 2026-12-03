@@ -1,6 +1,6 @@
 name: MuleSoft API Auto Start Stop
 
-run-name: "MuleSoft auto API Start / Stop Control #${{ github.run_number }} — ${{ inputs.environment || github.event.client_payload.environment || 'sandbox' }} — ${{ inputs.action || github.event.client_payload.action || 'schedule' }}"
+run-name: "MuleSoft auto API Start / Stop Control #${{ github.run_number }} — ${{ inputs.execution_environment || github.event.client_payload.execution_environment || 'sandbox' }} — ${{ inputs.action || github.event.client_payload.action || 'schedule' }}"
 
 on:
   push:
@@ -63,6 +63,14 @@ on:
         required: false
         default: ""
         type: string
+      execution_environment:
+        description: "GitHub Environment; Production requires configured reviewers"
+        required: true
+        default: "sandbox"
+        type: choice
+        options:
+          - sandbox
+          - production
       start_enabled:
         description: "Enable scheduled start"
         required: false
@@ -81,15 +89,17 @@ jobs:
     name: "wait for configured IST action / per-API environments"
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    environment: sandbox
+    environment: ${{ inputs.execution_environment || github.event.client_payload.execution_environment || 'sandbox' }}
     concurrency:
-      group: mule-api-scheduler-${{ inputs.action || 'schedule' }}-${{ inputs.business_group }}-${{ inputs.region || 'all' }}-${{ inputs.api || 'all' }}
-      cancel-in-progress: true
+      group: mule-api-scheduler-${{ github.repository }}-${{ inputs.business_group || github.event.client_payload.business_group || 'configured' }}
+      cancel-in-progress: false
     env:
       ANYPOINT_CLIENT_ID: ${{ secrets.ANYPOINT_CLIENT_ID }}
       ANYPOINT_CLIENT_SECRET: ${{ secrets.ANYPOINT_CLIENT_SECRET }}
       ANYPOINT_ORG: ${{ secrets.ANYPOINT_ORG_ID }}
       ANYPOINT_HOST: ${{ vars.ANYPOINT_HOST || 'anypoint.mulesoft.com' }}
+      MULE_EXECUTION_ENVIRONMENT: ${{ inputs.execution_environment || github.event.client_payload.execution_environment || 'sandbox' }}
+      PRODUCTION_APPROVAL_ENFORCED: ${{ vars.PRODUCTION_APPROVAL_ENFORCED || 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -110,19 +120,7 @@ jobs:
           [[ "$START_TIME" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "::error::Start time must be HH:MM."; exit 1; }
           [[ "$STOP_ENABLED" == "true" || "$STOP_ENABLED" == "false" ]] || { echo "::error::Invalid stop_enabled."; exit 1; }
           [[ "$START_ENABLED" == "true" || "$START_ENABLED" == "false" ]] || { echo "::error::Invalid start_enabled."; exit 1; }
-          cat > config/schedules.yml <<EOF
-          # Managed by MuleSoft Scheduler UI.
-          timezone: Asia/Kolkata
-          business_group: $SCHEDULE_BG
-
-          stop:
-            enabled: $STOP_ENABLED
-            time: "$STOP_TIME"
-
-          start:
-            enabled: $START_ENABLED
-            time: "$START_TIME"
-          EOF
+          python3 scripts/write_schedule.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add config/schedules.yml
@@ -130,22 +128,40 @@ jobs:
             echo "::notice::Schedule is already up to date."
           else
             git commit -m "ui: update MuleSoft scheduler time [skip ci]"
-            git push origin HEAD:main
+            git push origin "HEAD:${GITHUB_REF_NAME}"
             echo "::notice::Schedule saved to config/schedules.yml."
           fi
+
+      - name: Validate scheduler code and configuration before waiting
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/mule_control.py scripts/schedule_wait.py scripts/send_scheduler_email.py scripts/scheduler_safety.py scripts/ops_guard.py scripts/write_schedule.py
+          python3 -m unittest discover -s tests -v
+          python3 scripts/ops_guard.py --mode preflight --inventory config/all/apis.txt --schedule config/schedules.yml
+          echo "::notice::Scheduler controllers and safety tests passed."
 
       - name: Resolve next configured IST action and wait
         id: schedule
         shell: bash
+        env:
+          REQUESTED_ACTION: ${{ inputs.action || github.event.client_payload.action || 'schedule' }}
+          REQUESTED_REGION: ${{ inputs.region || github.event.client_payload.region || 'all' }}
+          REQUESTED_BG: ${{ inputs.business_group || github.event.client_payload.business_group || '' }}
+          REQUESTED_API: ${{ inputs.api || github.event.client_payload.api || '' }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          SCHEDULER_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          requested_action="${{ inputs.action || github.event.client_payload.action || 'schedule' }}"
+          requested_action="$REQUESTED_ACTION"
           if [ "$requested_action" = "save_schedule" ]; then
             requested_action="schedule"
           fi
-          requested_region="${{ inputs.region || github.event.client_payload.region || 'all' }}"
-          requested_bg="${{ inputs.business_group || github.event.client_payload.business_group || '' }}"
-          requested_api="${{ inputs.api || github.event.client_payload.api || '' }}"
+          requested_region="$REQUESTED_REGION"
+          requested_bg="$REQUESTED_BG"
+          requested_api="$REQUESTED_API"
           if [ "$requested_action" = "start" ] || [ "$requested_action" = "stop" ]; then
             echo "action=$requested_action" >> "$GITHUB_OUTPUT"
             echo "configured_time=NOW" >> "$GITHUB_OUTPUT"
@@ -158,29 +174,29 @@ jobs:
           fi
 
       - name: Validate credentials and configuration
+        if: ${{ steps.schedule.outputs.handoff != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$MULE_EXECUTION_ENVIRONMENT" == "production" && "$PRODUCTION_APPROVAL_ENFORCED" != "true" ]]; then
+            echo "::error::Production environment is not approval-protected. Configure required reviewers and PRODUCTION_APPROVAL_ENFORCED=true."
+            exit 1
+          fi
           for name in ANYPOINT_CLIENT_ID ANYPOINT_CLIENT_SECRET ANYPOINT_ORG; do
             if [[ -z "${!name:-}" ]]; then echo "::error::Missing $name in GitHub Environment 'sandbox'."; exit 1; fi
           done
           test -f config/all/apis.txt || { echo "::error::Missing config/all/apis.txt"; exit 1; }
 
       - name: Install Anypoint CLI v4
+        if: ${{ steps.schedule.outputs.handoff != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           npm install --global anypoint-cli-v4-public
           anypoint-cli-v4 --version
 
-      - name: Validate scheduler controller before touching Mule applications
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m py_compile scripts/mule_control.py scripts/schedule_wait.py scripts/send_scheduler_email.py
-          echo "::notice::Scheduler Python controllers passed syntax validation."
-
       - name: Verify Connected App authentication
+        if: ${{ steps.schedule.outputs.handoff != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -203,10 +219,13 @@ jobs:
           echo "::endgroup::"
 
       - name: Set selected Business Group
+        if: ${{ steps.schedule.outputs.handoff != 'true' }}
         shell: bash
+        env:
+          SELECTED_BUSINESS_GROUP: ${{ steps.schedule.outputs.business_group || inputs.business_group || github.event.client_payload.business_group || '' }}
         run: |
           set -euo pipefail
-          bg="${{ steps.schedule.outputs.business_group || inputs.business_group || github.event.client_payload.business_group }}"
+          bg="$SELECTED_BUSINESS_GROUP"
           if [[ -z "$bg" ]]; then
             echo "::error::Business Group is required."
             exit 1
@@ -270,8 +289,29 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/send_scheduler_email.py
+      - name: Generate execution audit record
+        if: ${{ always() && hashFiles('mule-execution-analytics.json') != '' }}
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          MULE_EXECUTION_ENVIRONMENT: ${{ inputs.execution_environment || github.event.client_payload.execution_environment || 'sandbox' }}
+        run: python3 scripts/ops_guard.py --mode audit --analytics mule-execution-analytics.json --output scheduler-audit.json
+      - name: Upload execution evidence
+        if: ${{ always() && hashFiles('mule-execution-analytics.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mule-scheduler-evidence-${{ github.run_id }}
+          path: |
+            mule-execution-analytics.json
+            scheduler-audit.json
+          if-no-files-found: warn
+          retention-days: 90
       - name: Reject invalid scheduled action
-        if: ${{ steps.schedule.outputs.action != 'start' && steps.schedule.outputs.action != 'stop' }}
+        if: ${{ steps.schedule.outputs.handoff != 'true' && steps.schedule.outputs.action != 'start' && steps.schedule.outputs.action != 'stop' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -286,7 +326,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Completed scheduled action; queueing the next daily cycle with workflow_dispatch."
-          gh workflow run mule-api-scheduler.yml --repo "${{ github.repository }}" --ref main -f action=schedule -f region=all -f business_group="${{ steps.schedule.outputs.business_group || inputs.business_group }}"
+          gh workflow run mule-api-scheduler.yml --repo "${{ github.repository }}" --ref "${GITHUB_REF_NAME}" -f action=schedule -f region=all -f business_group="${{ steps.schedule.outputs.business_group || inputs.business_group }}" -f execution_environment=sandbox
           echo "::notice::Next daily scheduler cycle queued."
       - name: Publish execution summary
         if: always()
@@ -320,8 +360,13 @@ jobs:
         run: |
           set -euo pipefail
           current="${{ github.run_id }}"
-          gh run list --repo "${{ github.repository }}" --workflow mule-api-scheduler.yml --status failure --limit 100 --json databaseId --jq '.[].databaseId' |
-          while IFS= read -r run_id; do
-            [[ -z "$run_id" || "$run_id" == "$current" ]] && continue
-            gh api --method DELETE "repos/${{ github.repository }}/actions/runs/$run_id"
+          cutoff="$(date -u -d '90 days ago' +%s)"
+          gh run list --repo "${{ github.repository }}" --workflow mule-api-scheduler.yml --status failure --limit 100 --json databaseId,createdAt --jq '.[] | [.databaseId,.createdAt] | @tsv' |
+          while IFS=
+\t' read -r run_id created_at; do
+            [[ -z "$run_id" || "$run_id" == "$current" || -z "$created_at" ]] && continue
+            created_epoch="$(date -u -d "$created_at" +%s)"
+            if (( created_epoch < cutoff )); then
+              gh api --method DELETE "repos/${{ github.repository }}/actions/runs/$run_id"
+            fi
           done

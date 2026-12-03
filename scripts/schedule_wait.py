@@ -18,51 +18,23 @@ CONFIG = Path("config/schedules.yml")
 TZ_NAME = "Asia/Kolkata"
 HANDOFF_AFTER_SECONDS = 4 * 60 * 60 + 45 * 60
 
-text = CONFIG.read_text(encoding="utf-8")
-tz_match = re.search(r'^\s*timezone:\s*["\']?([^\r\n"\']+)["\']?\s*$', text, re.MULTILINE)
-timezone = (tz_match.group(1).strip() if tz_match else TZ_NAME)
-bg_match = re.search(r'^\s*business_group:\s*["\']?([^\r\n"\']+)["\']?\s*$', text, re.MULTILINE)
-if not bg_match or not bg_match.group(1).strip():
-    raise SystemExit(f"business_group is required in {CONFIG}")
-business_group = bg_match.group(1).strip()
-if timezone != TZ_NAME:
-    raise SystemExit(f"Only {TZ_NAME} is supported; found {timezone!r}.")
+schedule_text = CONFIG.read_text(encoding="utf-8")
+from scheduler_safety import parse_schedule, next_enabled_action
 
-now = datetime.now(ZoneInfo(TZ_NAME))
-candidates = []
-
-for action in ("stop", "start"):
-    section = re.search(
-        rf'(?ms)^{action}:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:\s*$|\Z)',
-        text,
-    )
-    body = section.group(1) if section else ""
-    enabled = re.search(r'^\s*enabled:\s*(true|false)\s*$', body, re.MULTILINE)
-    configured = re.search(r'^\s*time:\s*["\']?(\d{2}:\d{2})["\']?\s*$', body, re.MULTILINE)
-    if not enabled or enabled.group(1).lower() != "true":
-        continue
-    if not configured:
-        raise SystemExit(f"Invalid {action}.time in {CONFIG}")
-
-    hour, minute = map(int, configured.group(1).split(":"))
-    if hour > 23 or minute > 59:
-        raise SystemExit(f"Invalid {action}.time: {configured.group(1)}")
-
-    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if target <= now:
-        target += timedelta(days=1)
-    candidates.append((target, action, configured.group(1)))
-
-if not candidates:
-    raise SystemExit("No enabled stop/start schedule is configured.")
-
-target, action, configured_time = min(candidates)
+try:
+    schedule = parse_schedule(schedule_text)
+    business_group = schedule["business_group"]
+    now = datetime.now(ZoneInfo(TZ_NAME))
+    target, action, configured_time = next_enabled_action(schedule, now)
+except Exception as exc:
+    raise SystemExit(str(exc))
 seconds = max(0, int((target - now).total_seconds()))
 
 print(f"Current IST time: {now:%Y-%m-%d %H:%M:%S}")
 print(f"Business Group: {business_group}")
 print(f"Next action: {action} at {configured_time} IST ({target:%Y-%m-%d %H:%M:%S})")
 print(f"Seconds until action: {seconds}")
+
 
 def dispatch_next_cycle() -> None:
     token = os.getenv("GITHUB_TOKEN", "").strip()
@@ -76,7 +48,8 @@ def dispatch_next_cycle() -> None:
         url = f"https://api.github.com/repos/{repository}/actions/workflows/mule-api-scheduler.yml/dispatches"
     else:
         url = f"{server}/api/v3/repos/{repository}/actions/workflows/mule-api-scheduler.yml/dispatches"
-    payload = json.dumps({"ref":"main","inputs":{"action":"schedule","group":"all","region":"all","business_group":business_group}}).encode("utf-8")
+    scheduler_ref = os.getenv("SCHEDULER_REF", "main").strip() or "main"
+    payload = json.dumps({"ref": scheduler_ref, "inputs": {"action": "schedule", "region": "all", "business_group": business_group, "execution_environment": os.getenv("MULE_EXECUTION_ENVIRONMENT", "sandbox")}}).encode("utf-8")
     request = urllib.request.Request(url,data=payload,method="POST",headers={"Accept":"application/vnd.github+json","Authorization":f"Bearer {token}","X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json","User-Agent":"sch-mule-stop-start-apis-scheduler"})
     with urllib.request.urlopen(request,timeout=30) as response:
         if response.status not in (200,201,204):

@@ -1,0 +1,34 @@
+name: Scheduler Quality Gates
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - "upgrade/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Python validation and scheduler safety tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile scheduler modules
+        run: |
+          python -m py_compile scripts/mule_control.py scripts/schedule_wait.py scripts/send_scheduler_email.py scripts/scheduler_safety.py scripts/ops_guard.py scripts/write_schedule.py
+      - name: Validate workflow YAML syntax
+        run: ruby -e 'require "yaml"; ARGV.each { |file| YAML.load_file(file, aliases: true); puts "valid YAML: #{file}" }' .github/workflows/mule-api-scheduler.yml .github/workflows/scheduler-quality.yml .github/workflows/pages.yml
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Validate repository configuration
+        run: python scripts/ops_guard.py --mode preflight --inventory config/all/apis.txt --schedule config/schedules.yml

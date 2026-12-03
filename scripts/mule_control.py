@@ -351,10 +351,12 @@ def execute(applications: list[Application], action: str):
     ]
     deadline = time.monotonic() + (TIMEOUT_SECONDS if TIMEOUT_SECONDS > 0 else 300)
     last_states = {}
+    lookup_failures = 0
 
     while pending and time.monotonic() < deadline:
         try:
             last_states = _application_states(pending)
+            lookup_failures = 0
             next_pending = []
             for app in pending:
                 key = (app.environment.lower(), app.app_id)
@@ -369,8 +371,10 @@ def execute(applications: list[Application], action: str):
             if pending:
                 time.sleep(POLL_SECONDS)
         except Exception as exc:
-            print(f"[WARN] Batch state lookup: {_compact(str(exc))}", flush=True)
-            time.sleep(POLL_SECONDS)
+            lookup_failures += 1
+            delay = min(POLL_SECONDS * (2 ** min(lookup_failures - 1, 4)), 60)
+            print(f"[WARN] Batch state lookup (retry {lookup_failures}): {_compact(str(exc))}; retrying in {delay}s", flush=True)
+            time.sleep(delay)
 
     for app in pending:
         key = (app.environment.lower(), app.app_id)
@@ -462,6 +466,21 @@ def main() -> int:
         skipped.extend(resolved_skipped)
         if not applications:
             raise RuntimeError("No configured APIs are currently deployed in their accessible Anypoint environments.")
+        production_targets = [
+            app for app in applications
+            if app.environment.strip().lower() in {"prod", "production"}
+            or app.environment.strip().lower().startswith("production ")
+            or app.environment.strip().lower().startswith("prod ")
+            or app.environment.strip().lower().startswith("prod-")
+            or app.environment.strip().lower().startswith("prod_")
+        ]
+        execution_environment = os.getenv("MULE_EXECUTION_ENVIRONMENT", "sandbox").strip().lower()
+        approval_enforced = os.getenv("PRODUCTION_APPROVAL_ENFORCED", "false").strip().lower() == "true"
+        if production_targets and execution_environment != "production":
+            names = ", ".join(sorted({app.name for app in production_targets}))
+            raise RuntimeError(f"Production applications require the protected GitHub Environment 'production'. Re-run with execution_environment=production. Blocked: {names}")
+        if production_targets and not approval_enforced:
+            raise RuntimeError("Production operation blocked: configure required reviewers on GitHub Environment 'production' and set PRODUCTION_APPROVAL_ENFORCED=true there.")
         print(f"Business Group={bg}; controlling {len(applications)} APIs; skipping {len(skipped)} missing APIs.",flush=True)
         results = execute(applications, action)
         data=write_analytics(action,bg,applications,results,started,skipped=skipped)
