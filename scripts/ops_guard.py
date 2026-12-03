@@ -53,7 +53,7 @@ def main() -> int:
                 record["overall_result"] = "PARTIAL"
         if estimate_path.exists():
             record["runtime_optimization_estimate"] = json.loads(estimate_path.read_text(encoding="utf-8"))
-        Path(args.output).write_text(json.dumps(record, indent=2) + "\\n", encoding="utf-8")
+        Path(args.output).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         print(json.dumps({"audit_file": args.output, "overall_result": record["overall_result"], "applications": len(record["applications"])}, indent=2))
         return 0
     except Exception as exc:
