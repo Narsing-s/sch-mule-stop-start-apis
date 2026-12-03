@@ -348,12 +348,12 @@ jobs:
 
 
   cleanup-failed-runs:
-    name: "Remove old failed scheduler runs"
+    name: "Remove failed scheduler runs older than 90 days"
     runs-on: ubuntu-latest
     permissions:
       actions: write
     steps:
-      - name: Remove completed failed runs from this workflow
+      - name: Remove completed failed runs older than retention window
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -361,9 +361,8 @@ jobs:
           set -euo pipefail
           current="${{ github.run_id }}"
           cutoff="$(date -u -d '90 days ago' +%s)"
-          gh run list --repo "${{ github.repository }}" --workflow mule-api-scheduler.yml --status failure --limit 100 --json databaseId,createdAt --jq '.[] | [.databaseId,.createdAt] | @tsv' |
-          while IFS=
-\t' read -r run_id created_at; do
+          gh run list --repo "${{ github.repository }}" --workflow mule-api-scheduler.yml --status failure --limit 100 --json databaseId,createdAt --jq '.[ ] | [.databaseId,.createdAt] | @tsv' |
+          while IFS="$(printf '\\t')" read -r run_id created_at; do
             [[ -z "$run_id" || "$run_id" == "$current" || -z "$created_at" ]] && continue
             created_epoch="$(date -u -d "$created_at" +%s)"
             if (( created_epoch < cutoff )); then
