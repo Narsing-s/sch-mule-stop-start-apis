@@ -15,6 +15,8 @@ def main() -> int:
     parser.add_argument("--schedule", default="config/schedules.yml")
     parser.add_argument("--analytics", default="mule-execution-analytics.json")
     parser.add_argument("--output", default="scheduler-audit.json")
+    parser.add_argument("--health-results", default="health-check-results.json")
+    parser.add_argument("--runtime-estimate", default="runtime-optimization-estimate.json")
     args = parser.parse_args()
     try:
         if args.mode == "preflight":
@@ -40,6 +42,18 @@ def main() -> int:
             "execution_environment": os.getenv("MULE_EXECUTION_ENVIRONMENT", "sandbox"),
         }
         record = write_audit_record(Path(args.analytics), Path(args.output), metadata)
+        health_path = Path(args.health_results)
+        estimate_path = Path(args.runtime_estimate)
+        if health_path.exists():
+            health = json.loads(health_path.read_text(encoding="utf-8"))
+            record["health"] = health
+            if health.get("overall_status") == "DEGRADED":
+                record["overall_result"] = "FAILED"
+            elif health.get("overall_status") == "PARTIAL" and record["overall_result"] == "SUCCESS":
+                record["overall_result"] = "PARTIAL"
+        if estimate_path.exists():
+            record["runtime_optimization_estimate"] = json.loads(estimate_path.read_text(encoding="utf-8"))
+        Path(args.output).write_text(json.dumps(record, indent=2) + "\\n", encoding="utf-8")
         print(json.dumps({"audit_file": args.output, "overall_result": record["overall_result"], "applications": len(record["applications"])}, indent=2))
         return 0
     except Exception as exc:
