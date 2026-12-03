@@ -76,7 +76,8 @@ def dispatch_next_cycle() -> None:
         url = f"https://api.github.com/repos/{repository}/actions/workflows/mule-api-scheduler.yml/dispatches"
     else:
         url = f"{server}/api/v3/repos/{repository}/actions/workflows/mule-api-scheduler.yml/dispatches"
-    payload = json.dumps({"ref":"main","inputs":{"action":"schedule","group":"all","region":"all","business_group":business_group}}).encode("utf-8")
+    scheduler_ref = os.getenv("SCHEDULER_REF", "main").strip() or "main"
+    payload = json.dumps({"ref": scheduler_ref, "inputs": {"action": "schedule", "region": "all", "business_group": business_group, "execution_environment": os.getenv("MULE_EXECUTION_ENVIRONMENT", "sandbox")}}).encode("utf-8")
     request = urllib.request.Request(url,data=payload,method="POST",headers={"Accept":"application/vnd.github+json","Authorization":f"Bearer {token}","X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json","User-Agent":"sch-mule-stop-start-apis-scheduler"})
     with urllib.request.urlopen(request,timeout=30) as response:
         if response.status not in (200,201,204):
