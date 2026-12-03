@@ -67,6 +67,9 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(record["overall_result"], "SUCCESS")
         self.assertEqual(record["applications"][0]["api"], "orders-api")
         self.assertNotIn("client_secret", json.dumps(record).lower())
+    def test_skipped_apis_are_reported_as_partial(self):
+        record = build_audit_record({"action":"start","total":1,"successful":1,"failed":0,"skipped":2,"results":[]}, {})
+        self.assertEqual(record["overall_result"], "PARTIAL")
     def test_writes_json_file(self):
         with tempfile.TemporaryDirectory() as directory:
             source, target = Path(directory)/"analytics.json", Path(directory)/"audit.json"
