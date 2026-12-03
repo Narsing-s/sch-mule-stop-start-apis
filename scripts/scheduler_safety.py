@@ -92,7 +92,7 @@ def build_audit_record(analytics: dict[str, Any], metadata: dict[str, str]) -> d
         "failed": int(analytics.get("failed", 0)),
         "skipped": int(analytics.get("skipped", 0)),
         "duration_seconds": analytics.get("total_duration_seconds", 0),
-        "overall_result": "FAILED" if int(analytics.get("failed", 0)) else "SUCCESS",
+        "overall_result": ("FAILED" if int(analytics.get("failed", 0)) else "PARTIAL" if int(analytics.get("skipped", 0)) else "SUCCESS"),
         "applications": [
             {"api": row.get("api", ""), "environment": row.get("environment", ""),
              "region": row.get("region", ""), "result": row.get("result", ""),
