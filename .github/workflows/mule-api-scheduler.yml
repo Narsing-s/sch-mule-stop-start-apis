@@ -361,8 +361,8 @@ jobs:
           set -euo pipefail
           current="${{ github.run_id }}"
           cutoff="$(date -u -d '90 days ago' +%s)"
-          gh run list --repo "${{ github.repository }}" --workflow mule-api-scheduler.yml --status failure --limit 100 --json databaseId,createdAt --jq '.[ ] | [.databaseId,.createdAt] | @tsv' |
-          while IFS="$(printf '\\t')" read -r run_id created_at; do
+          gh run list --repo "${{ github.repository }}" --workflow mule-api-scheduler.yml --status failure --limit 100 --json databaseId,createdAt --jq '.[] | [.databaseId,.createdAt] | @tsv' |
+          while IFS="$(printf '\t')" read -r run_id created_at; do
             [[ -z "$run_id" || "$run_id" == "$current" || -z "$created_at" ]] && continue
             created_epoch="$(date -u -d "$created_at" +%s)"
             if (( created_epoch < cutoff )); then
