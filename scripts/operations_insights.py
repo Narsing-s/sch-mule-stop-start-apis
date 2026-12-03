@@ -148,7 +148,8 @@ def main() -> int:
         if args.mode == "estimate":
             schedule = parse_schedule(Path(args.schedule).read_text(encoding="utf-8"))
             inventory = parse_inventory(Path(args.inventory).read_text(encoding="utf-8"))
-            result = estimate_runtime(schedule, len(inventory))
+            unique_inventory = {(row["name"].lower(), row["environment"].lower(), row["region"]) for row in inventory}
+            result = estimate_runtime(schedule, len(unique_inventory))
             output = Path(args.output or "runtime-optimization-estimate.json")
             output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             summary = Path(__import__("os").environ.get("GITHUB_STEP_SUMMARY", "/dev/null"))
