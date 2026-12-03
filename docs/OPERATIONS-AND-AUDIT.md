@@ -9,8 +9,8 @@ characters in critical configuration are rejected before applications are touche
 
 ## Execution audit
 
-After the existing \`mule-execution-analytics.json\` is produced, the workflow
-creates \`scheduler-audit.json\` with repository, run ID and URL, GitHub actor,
+After the existing `mule-execution-analytics.json` is produced, the workflow
+creates `scheduler-audit.json` with repository, run ID and URL, GitHub actor,
 commit and ref, selected execution environment, action, Business Group,
 execution counts, duration, and per-API result/state/duration.
 
@@ -31,3 +31,20 @@ Anypoint accepted a command, making a repeated START/STOP ambiguous.
 The Scheduler Quality Gates workflow compiles the Python modules, runs unit
 tests for schedule parsing, next-action calculation, inventory validation and
 audit generation, and validates the repository configuration.
+
+
+## Runtime optimization estimate
+
+The workflow calculates the scheduled stopped-hours window and multiplies it
+by the current master inventory count to produce estimated API-hours avoided
+per day. It does not infer monetary savings or claim that the estimate equals
+actual billing reduction.
+
+## Optional application health checks
+
+Add public HTTPS health endpoints to `config/health-checks.txt` using
+`api-name | https://host/health`. The workflow probes only configured
+endpoints after a successful START state. Missing endpoint mappings are
+reported as unconfigured rather than fabricated. Configured endpoint failures
+are reported as degraded and fail the health-check step while preserving the
+original lifecycle analytics and email notification path.

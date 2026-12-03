@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from scheduler_safety import build_audit_record, next_enabled_action, parse_inventory, parse_schedule, render_schedule, write_audit_record
+from operations_insights import estimate_runtime, parse_health_checks, run_health_checks
 
 VALID = """timezone: Asia/Kolkata
 business_group: "Learning"
@@ -63,6 +64,26 @@ class InventoryTests(unittest.TestCase):
     def test_rejects_empty_inventory(self):
         with self.assertRaisesRegex(ValueError, "no application"):
             parse_inventory("# no applications")
+
+class OperationsInsightsTests(unittest.TestCase):
+    def test_health_config_accepts_https_only(self):
+        result = parse_health_checks("orders-api | https://orders.example.com/health")
+        self.assertIn("orders-api", result)
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            parse_health_checks("orders-api | http://orders.example.com/health")
+    def test_health_config_rejects_embedded_credentials(self):
+        with self.assertRaisesRegex(ValueError, "embedded credentials"):
+            parse_health_checks("orders-api | https://user:pass@example.com/health")
+    def test_runtime_estimate_calculates_overnight_window(self):
+        schedule = parse_schedule(VALID)
+        result = estimate_runtime(schedule, 14)
+        self.assertEqual(result["estimated_stopped_hours_per_day"], 9.2)
+        self.assertEqual(result["estimated_api_hours_avoided_per_day"], 128.8)
+    def test_health_check_reports_not_configured_without_fake_checks(self):
+        analytics = {"action":"start","results":[{"api":"orders-api","result":"SUCCESS","final_state":"STARTED"}]}
+        result = run_health_checks(analytics, {})
+        self.assertEqual(result["overall_status"], "NOT_CONFIGURED")
+        self.assertEqual(result["checks"], [])
 
 class AuditTests(unittest.TestCase):
     def test_audit_is_sanitized_and_has_api_details(self):

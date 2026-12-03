@@ -136,10 +136,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m py_compile scripts/mule_control.py scripts/schedule_wait.py scripts/send_scheduler_email.py scripts/scheduler_safety.py scripts/ops_guard.py scripts/write_schedule.py
+          python3 -m py_compile scripts/mule_control.py scripts/schedule_wait.py scripts/send_scheduler_email.py scripts/scheduler_safety.py scripts/ops_guard.py scripts/write_schedule.py scripts/operations_insights.py
           python3 -m unittest discover -s tests -v
           python3 scripts/ops_guard.py --mode preflight --inventory config/all/apis.txt --schedule config/schedules.yml
-          echo "::notice::Scheduler controllers and safety tests passed."
+          python3 scripts/operations_insights.py --mode estimate --schedule config/schedules.yml --inventory config/all/apis.txt
+          echo "::notice::Scheduler controllers, safety tests and runtime estimate passed."
 
       - name: Resolve next configured IST action and wait
         id: schedule
@@ -183,7 +184,7 @@ jobs:
             exit 1
           fi
           for name in ANYPOINT_CLIENT_ID ANYPOINT_CLIENT_SECRET ANYPOINT_ORG; do
-            if [[ -z "${!name:-}" ]]; then echo "::error::Missing $name in GitHub Environment 'sandbox'."; exit 1; fi
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing $name in GitHub Environment '$MULE_EXECUTION_ENVIRONMENT'."; exit 1; fi
           done
           test -f config/all/apis.txt || { echo "::error::Missing config/all/apis.txt"; exit 1; }
 
@@ -273,6 +274,9 @@ jobs:
           fi
           echo "::notice::Execution analytics file created:"
           jq '{action,business_group,total,successful,failed,error}' mule-execution-analytics.json
+      - name: Run optional application health checks
+        if: ${{ always() && steps.schedule.outputs.action == 'start' && hashFiles('mule-execution-analytics.json') != '' }}
+        run: python3 scripts/operations_insights.py --mode health --analytics mule-execution-analytics.json --health-config config/health-checks.txt --output health-check-results.json
       - name: Email execution analytics
         if: ${{ always() && (steps.schedule.outputs.action == 'start' || steps.schedule.outputs.action == 'stop') }}
         continue-on-error: true
@@ -299,7 +303,7 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_REF: ${{ github.ref }}
           MULE_EXECUTION_ENVIRONMENT: ${{ inputs.execution_environment || github.event.client_payload.execution_environment || 'sandbox' }}
-        run: python3 scripts/ops_guard.py --mode audit --analytics mule-execution-analytics.json --output scheduler-audit.json
+        run: python3 scripts/ops_guard.py --mode audit --analytics mule-execution-analytics.json --health-results health-check-results.json --runtime-estimate runtime-optimization-estimate.json --output scheduler-audit.json
       - name: Upload execution evidence
         if: ${{ always() && hashFiles('mule-execution-analytics.json') != '' }}
         uses: actions/upload-artifact@v4
@@ -308,6 +312,8 @@ jobs:
           path: |
             mule-execution-analytics.json
             scheduler-audit.json
+            health-check-results.json
+            runtime-optimization-estimate.json
           if-no-files-found: warn
           retention-days: 90
       - name: Reject invalid scheduled action
@@ -348,12 +354,12 @@ jobs:
 
 
   cleanup-failed-runs:
-    name: "Remove old failed scheduler runs"
+    name: "Remove failed scheduler runs older than 90 days"
     runs-on: ubuntu-latest
     permissions:
       actions: write
     steps:
-      - name: Remove completed failed runs from this workflow
+      - name: Remove completed failed runs older than retention window
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -362,8 +368,7 @@ jobs:
           current="${{ github.run_id }}"
           cutoff="$(date -u -d '90 days ago' +%s)"
           gh run list --repo "${{ github.repository }}" --workflow mule-api-scheduler.yml --status failure --limit 100 --json databaseId,createdAt --jq '.[] | [.databaseId,.createdAt] | @tsv' |
-          while IFS=
-\t' read -r run_id created_at; do
+          while IFS="$(printf '\t')" read -r run_id created_at; do
             [[ -z "$run_id" || "$run_id" == "$current" || -z "$created_at" ]] && continue
             created_epoch="$(date -u -d "$created_at" +%s)"
             if (( created_epoch < cutoff )); then
