@@ -1,0 +1,4 @@
+# Optional public HTTPS health endpoints.
+# Add one entry per API only when its health URL is reachable from GitHub-hosted runners.
+# Format: api-name | https://your-api-host/health
+# Do not include credentials or tokens in these URLs.
