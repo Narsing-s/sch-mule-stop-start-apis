@@ -7,7 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from scheduler_safety import build_audit_record, next_enabled_action, parse_inventory, parse_schedule, write_audit_record
+from scheduler_safety import build_audit_record, next_enabled_action, parse_inventory, parse_schedule, render_schedule, write_audit_record
 
 VALID = """timezone: Asia/Kolkata
 business_group: "Learning"
@@ -38,6 +38,13 @@ class ScheduleTests(unittest.TestCase):
         now = datetime(2026, 12, 3, 22, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
         target, action, clock = next_enabled_action(parse_schedule(VALID), now)
         self.assertEqual((action, clock, target.day), ("start", "06:15", 4))
+    def test_schedule_serializer_escapes_business_group(self):
+        content = render_schedule('Ops "Team" $1', "21:03", "true", "06:15", "false")
+        self.assertIn('business_group: "Ops \\"Team\\" $1"', content)
+        self.assertEqual(parse_schedule(content)["business_group"], 'Ops "Team" $1')
+    def test_schedule_serializer_rejects_invalid_time(self):
+        with self.assertRaisesRegex(ValueError, "HH:MM"):
+            render_schedule("Learning", "25:90", "true", "06:15", "true")
 
 class InventoryTests(unittest.TestCase):
     def test_accepts_auto_and_explicit_rows(self):
